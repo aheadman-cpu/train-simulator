@@ -102,6 +102,7 @@ body.touch #ftools kbd{display:none}#ftools kbd{float:right;margin-left:8px}
 .keys .f{display:none}body.free .keys .f{display:block}body.free .keys .nf{display:none}
 #oDiff{flex-wrap:wrap}#oDiff button{flex:1 1 30%}
 #oStart button{font-size:13px;padding:10px 2px}
+body.free #title .box{padding-top:16px}body.free #title h1{font-size:clamp(24px,3vw,34px)}body.free #title h1 br{display:none}body.free .route{margin:14px 0 16px}body.free #title fieldset{margin-bottom:13px}
 @media(max-width:700px){#fmid b{font-size:14px}body.free #fmid{gap:10px}body.free #msg{top:35%}#oStart button{flex:1 1 30%}}
 @media(max-height:480px){body.free.playing #ftools{top:86px;gap:4px}#ftools button{height:40px}#fmid b{font-size:14px}}
 </style>
@@ -138,6 +139,8 @@ body.touch #ftools kbd{display:none}#ftools kbd{float:right;margin-left:8px}
     <button data-v="normal">ふつう<small>停止位置 ±3m</small></button>
     <button data-v="pro">プロ<small>±1.5m・距離表示なし</small></button>
     <button data-v="free">フリー<small>時刻表も採点もなし</small></button></div></fieldset>
+  <fieldset id="fsCar" hidden><legend id="lCar">車両</legend><div class="opts" id="oCar">
+    <button data-v="local"><span></span><small></small></button><button data-v="shin"><span></span><small></small></button></div></fieldset>
   <fieldset id="fsStart" hidden><legend>出発する駅</legend><div class="opts" id="oStart"></div></fieldset>
   <fieldset><legend>時間帯</legend><div class="opts" id="oTime">
     <button data-v="day">昼</button><button data-v="dusk">夕方</button><button data-v="night">夜</button></div></fieldset>
@@ -232,6 +235,10 @@ class Sim {
     this.tol = o.tol || 3;
     // こどもモード: 操作は「すすむ」「ブレーキ」だけ。制限速度は自動で守り、駅の停車も手伝う
     this.kids = !!o.kids; this.last = o.last || STATIONS.length - 1; this.cap = o.kids ? 70 : 999;
+    // 新幹線: 加速・ブレーキとも強く、最高速度が高い(こども・フリー専用)
+    this.shin = !!o.shin; this.pw = this.shin ? 2 : 1; this.bk = this.shin ? 2.2 : 1; this.vmax = this.shin ? 285 : 120;
+    if (this.shin && o.kids) this.cap = 130;
+    this.dial = !this.shin ? 120 : o.kids ? 160 : 300;
     // フリーモード: 時刻表・採点・速度制限なし。前後どちらにも走れる
     this.free = !!o.free; this.dir = 1; this.doors = false; this.dist = 0; this.top = 0; this.edge = false;
     this.cmd = 'wait'; this.assist = false; this.stars = 3; this.minDwell = o.kids ? 9 : 18;
@@ -274,9 +281,9 @@ class Sim {
     const i = SIGNALS.findIndex(x => x > this.s);
     return i < 0 ? null : { i, s: SIGNALS[i], d: SIGNALS[i] - this.s, aspect: this.aspect(i) };
   }
-  limit() { return this.free ? 999 : Math.min(limitAt(this.s), this.sigLimit, this.cap); }
+  limit() { return this.free ? 999 : this.shin ? this.cap : Math.min(limitAt(this.s), this.sigLimit, this.cap); }
   nextLimit() { // 前方の、今より低い速度制限
-    const cur = this.limit(); let best = null;
+    const cur = this.limit(); let best = null; if (this.shin) return null;
     for (const [a, , v] of LIMITS)
       if (a > this.s && a - this.s < 800 && v < cur && (!best || a < best.s)) best = { s: a, d: a - this.s, v };
     return best;
@@ -295,9 +302,9 @@ class Sim {
       if (g.aspect === 'R') add(g.d - 12, 0);
       else if (ASPECT_LIMIT[g.aspect] < 999) add(g.d - 10, ASPECT_LIMIT[g.aspect] - 1);
     }
-    return need;
+    return need / this.bk;
   }
-  stationNeed() { return this.v * this.v / (2 * Math.max(0.15, STATIONS[this.next].s - this.s)); }
+  stationNeed() { return this.v * this.v / (2 * Math.max(0.15, STATIONS[this.next].s - this.s)) / this.bk; }
   kidPress(cmd) { // 'go' | 'stop'
     if (this.phase !== 'run' || this.assist) return false;
     this.cmd = cmd;
@@ -330,11 +337,11 @@ class Sim {
 
   physics(n, dt) {
     let target = 0;
-    if (n > 0) target = 0.85 * (n / 5) * Math.min(1, 11.5 / Math.max(this.v, 0.1));
-    else if (n < 0) target = n === -9 ? -1.4 : 1.1 * n / 8;
+    if (n > 0) target = 0.85 * this.pw * (n / 5) * Math.min(1, (this.shin ? 30 : 11.5) / Math.max(this.v, 0.1));
+    else if (n < 0) target = (n === -9 ? -1.4 : 1.1 * n / 8) * this.bk;
     this.eff = n;
     this.a += (target - this.a) * Math.min(1, dt / 0.45);
-    const res = this.v > 0 ? 0.012 + 0.00006 * this.v * this.v : 0;
+    const res = this.v > 0 ? 0.012 + (this.shin ? 0.00002 : 0.00006) * this.v * this.v : 0;
     const net = this.a - res - 9.8 * grade(this.s) * this.dir;
     this.v = Math.max(0, this.v + net * dt);
     this.s += this.v * this.dir * dt;
@@ -357,16 +364,16 @@ class Sim {
   stepFree(dt) {
     let n = this.notch;
     if (this.doors) n = Math.min(n, -8);
-    if (n > 0 && this.v * KMH >= 120) n = 0;
+    if (n > 0 && this.v * KMH >= this.vmax) n = 0;
     const room = this.dir > 0 ? FREE_MAX - this.s : this.s - FREE_MIN; // 線路の端では自動停止
-    if (!this.edge && (room < 1 || this.v * this.v / (2 * Math.max(room, 0.1)) > 0.75)) { this.edge = true; this.emit('edge'); }
+    if (!this.edge && (room < 1 || this.v * this.v / (2 * Math.max(room, 0.1)) > 0.75 * this.bk)) { this.edge = true; this.emit('edge'); }
     if (this.edge) n = Math.min(n, -8);
     if (n === -9 && !this.ebOn && this.v > 1) { this.ebOn = true; this.emit('eb'); }
     if (n !== -9) this.ebOn = false;
     this.eff = n;
     const before = this.v, s0 = this.s;
     this.physics(n, dt);
-    this.v = Math.min(this.v, 120 / KMH);
+    this.v = Math.min(this.v, this.vmax / KMH);
     this.s = Math.max(FREE_MIN, Math.min(FREE_MAX, this.s));
     this.dist += Math.abs(this.s - s0); this.top = Math.max(this.top, this.v * KMH);
     if (before > 0 && this.v === 0) { if (room > 5) this.edge = false; this.emit('halt'); }
@@ -538,16 +545,16 @@ A.update = (sim, tunnel, dt) => {
   if (!ac) return;
   const v = sim.v, t = ac.currentTime, p = sim.eff || 0;
   // VVVF風: 低速では段階的に音程が変わる
-  const f = v < 4 ? 210 + Math.floor(v * 1.4) * 45 : 60 + v * 26;
+  const f = v < 4 ? 210 + Math.floor(v * 1.4) * 45 : 60 + v * (sim.shin ? 11 : 26);
   motor.frequency.setTargetAtTime(f, t, 0.03); motor2.frequency.setTargetAtTime(f * 2.01, t, 0.03);
   motorG.gain.setTargetAtTime(v > 0.1 && p !== 0 ? 0.03 + Math.abs(p) * 0.006 : 0, t, 0.08);
   rollF.frequency.setTargetAtTime(120 + v * (tunnel ? 45 : 22), t, 0.1);
   rollG.gain.setTargetAtTime(Math.min(0.5, v * 0.013) * (tunnel ? 1.9 : 1), t, 0.1);
   const r = Math.floor(sim.s / 25);
-  if (r !== lastRail) { lastRail = r; if (v > 1) { const g = Math.min(0.4, 0.12 + v * 0.01), gap = Math.min(0.4, 2.1 / v); hit(0, 230, 0.09, g); hit(gap, 210, 0.09, g * 0.85); } }
+  if (r !== lastRail) { lastRail = r; if (v > 1 && !sim.shin) { const g = Math.min(0.4, 0.12 + v * 0.01), gap = Math.min(0.4, 2.1 / v); hit(0, 230, 0.09, g); hit(gap, 210, 0.09, g * 0.85); } }
   bellT -= dt; if (sim.over && bellT <= 0) { bellT = 0.35; tone(1250, 0, 0.2, 0.12, 'square'); }
 };
-A.horn = () => { if (!ac) return; [311, 370, 466].forEach(f => tone(f, 0, 1.1, 0.12, 'sawtooth')); };
+A.horn = shin => { if (!ac) return; (shin === true ? [392, 494, 587] : [311, 370, 466]).forEach(f => tone(f, 0, 1.1, 0.12, 'sawtooth')); };
 A.notch = () => ac && hit(0, 1900, 0.035, 0.22);
 A.release = () => ac && hit(0, 2600, 0.7, 0.12, 'highpass');
 A.door = () => { if (!ac) return; for (let i = 0; i < 3; i++) { tone(1047, i * 0.55, 0.3, 0.1); tone(831, i * 0.55 + 0.25, 0.32, 0.1); } hit(0.3, 700, 0.9, 0.1); };
@@ -743,7 +750,24 @@ function slice(A, B, sim) {
 }
 
 // --- 列車(先行・対向) ---
+const NOSE = 10;
+function shinTrain(A, B, t) { // 対向の新幹線。先頭は t.s、10mかけて細くなる
+  const a = Math.max(A.s, t.s), b = Math.min(B.s, t.s + TRAIN_LEN); if (b <= a) return;
+  const c = t.x, z = Math.max(1, base(a).z), L = 1 + th.night * .5, glow = th.night > .3 || dark > 0;
+  const u = s => { const q = Math.min(1, (s - t.s) / NOSE); return Math.sqrt(q * (2 - q)); }, wd = s => .55 + .95 * u(s), top = s => 1.25 + 2.55 * smooth((s - t.s) / NOSE);
+  const step = a < t.s + NOSE && z < 260 ? 1 : 99, cut = [a]; while (cut[cut.length - 1] + step < b) cut.push(cut[cut.length - 1] + step); cut.push(b);
+  for (let i = cut.length - 2; i >= 0; i--) {
+    const m = cut[i], n = cut[i + 1], Q = base(m), R = base(n), w1 = wd(m), w2 = wd(n), h1 = top(m), h2 = top(n), q = (m + n) / 2 - t.s;
+    const wall = (p1, p2, k) => poly([P(Q, c - w1, .4 + (h1 - .4) * p1), P(Q, c - w1, .4 + (h1 - .4) * p2), P(R, c - w2, .4 + (h2 - .4) * p2), P(R, c - w2, .4 + (h2 - .4) * p1)], k);
+    poly([P(Q, c - w1, h1), P(Q, c + w1, h1), P(R, c + w2, h2), P(R, c - w2, h2)], q > 5 && q < 8 ? col([30,42,58], z) : col([250,252,255], z, 1.02 * L));
+    if (i === 0 && a === t.s) face(Q, c - w1, c + w1, .4, h1, col([232,238,244], z, L));
+    wall(0, 1, col([238,242,248], z, .95 * L)); wall(.2, .34, col([32,92,200], z, L)); wall(.4, .44, col([32,92,200], z, L));
+    if (q > NOSE) wall(.56, .74, glow ? '#ffecb4' : col([44,58,74], z));
+  }
+  if (a === t.s) { const Q = base(a), k = f * .13 / z; for (const x of [-.4, .4]) { const p = P(Q, c + x, 1.05); if (glow) { g.globalAlpha = .25; dot(p, k * 5, '#e4f0ff'); g.globalAlpha = 1; } dot(p, k, '#fbfdff'); } }
+}
 function train(A, B, t) {
+  if (t.shin) return shinTrain(A, B, t);
   const a = Math.max(A.s, t.s), b = Math.min(B.s, t.s + TRAIN_LEN); if (b <= a) return;
   const Q = base(a), R = base(b), z = Math.max(1, Q.z), c = t.x, L = .4 + .6;
   for (const x of c > 0 ? [c - 1.4] : [c - 1.4, c + 1.4]) {
@@ -951,13 +975,18 @@ V.render = (sim, now, ui) => {
 
 // --- 運転台 ---
 function cab(sim, now, ui) {
-  const night = Math.max(th.night, dark * .9), body = night > .6 ? '#141a1d' : '#2d383d', lip = night > .6 ? '#20292d' : '#46555b';
+  const night = Math.max(th.night, dark * .9), nt = night > .6, sk = sim.shin, body = sk ? (nt ? '#101a30' : '#22375c') : nt ? '#141a1d' : '#2d383d', lip = sk ? (nt ? '#8f9bb0' : '#e9eef5') : nt ? '#20292d' : '#46555b';
   const small = W < 700, pw = Math.max(8, W * .018);
+  if (sk) { // 新幹線の長い鼻先
+    const w = nt ? '#8d99ab' : '#f2f5f9', y = dashY + H * .02, t = dashY - H * .075, C = (x1, x2, h, c) => { g.fillStyle = c; g.beginPath(); g.moveTo(W * x1, y); g.bezierCurveTo(W * (x1 + .1), h, W * .44, h, W * .5, h); g.bezierCurveTo(W * .56, h, W * (x2 - .1), h, W * x2, y); g.closePath(); g.fill(); };
+    C(.2, .8, t, nt ? '#1c3f8c' : '#205cc8'); C(.225, .775, t + H * .012, w); C(.4, .6, t + H * .026, nt ? '#a3aec0' : '#ffffff');
+  }
   // 窓枠
   g.fillStyle = body; g.fillRect(0, 0, pw, H); g.fillRect(W - pw, 0, pw, H); g.fillRect(0, 0, W, H * .022);
   if (!small) { g.fillRect(W * .775, 0, pw * .9, dashY); }
   // ワイパー
-  g.lineCap = 'round'; line([W * .4, dashY + 4], [W * .56, dashY - H * .035], 5, '#11161a'); line([W * .45, dashY - H * .008], [W * .68, dashY - H * .05], 3, '#0c1012'); g.lineCap = 'butt';
+  if (!sk) {
+  g.lineCap = 'round'; line([W * .4, dashY + 4], [W * .56, dashY - H * .035], 5, '#11161a'); line([W * .45, dashY - H * .008], [W * .68, dashY - H * .05], 3, '#0c1012'); g.lineCap = 'butt'; }
   // 台
   poly([[0, dashY + H * .02], [W * .1, dashY], [W * .9, dashY], [W, dashY + H * .02], [W, H], [0, H]], body);
   poly([[0, dashY + H * .02], [W * .1, dashY], [W * .9, dashY], [W, dashY + H * .02], [W, dashY + H * .032], [W * .9, dashY + H * .012], [W * .1, dashY + H * .012], [0, dashY + H * .032]], lip);
@@ -971,13 +1000,13 @@ function cab(sim, now, ui) {
 }
 function speedo(sim, x, y, R) {
   dot([x, y], R * 1.08, '#0a0e10'); dot([x, y], R, '#f2efe4');
-  const an = k => (k / 120 * 270 - 225) * Math.PI / 180, kmh = sim.v * 3.6, lim = Math.min(120, sim.limit());
-  g.lineWidth = R * .06; g.strokeStyle = '#d8342a'; g.beginPath(); g.arc(x, y, R * .95, an(lim), an(120)); g.stroke();
+  const D = sim.dial, big = D > 200, an = k => (k / D * 270 - 225) * Math.PI / 180, kmh = sim.v * 3.6, lim = Math.min(D, sim.limit());
+  g.lineWidth = R * .06; g.strokeStyle = '#d8342a'; g.beginPath(); g.arc(x, y, R * .95, an(lim), an(D)); g.stroke();
   g.strokeStyle = '#1b2226';
-  for (let k = 0; k <= 120; k += 5) { const a = an(k), r = k % 10 ? .85 : .78; g.lineWidth = k % 10 ? 1 : 2; g.beginPath(); g.moveTo(x + Math.cos(a) * R * .92, y + Math.sin(a) * R * .92); g.lineTo(x + Math.cos(a) * R * r, y + Math.sin(a) * R * r); g.stroke();
-    if (k % 20 === 0) text([x + Math.cos(a) * R * .62, y + Math.sin(a) * R * .62], R * .16, k, '#1b2226', 600); }
-  text([x, y + R * .42], R * .26, Math.floor(kmh + .05), sim.over ? '#d8342a' : '#1b2226', 800); text([x, y + R * .66], R * .12, 'km/h', '#59646a', 600);
-  const a = an(Math.min(122, kmh)); g.lineCap = 'round'; line([x - Math.cos(a) * R * .16, y - Math.sin(a) * R * .16], [x + Math.cos(a) * R * .8, y + Math.sin(a) * R * .8], R * .045, '#e0541a'); g.lineCap = 'butt'; dot([x, y], R * .08, '#1b2226');
+  for (let k = 0; k <= D; k += big ? 10 : 5) { const a = an(k), mi = k % (big ? 50 : 10), r = mi ? .85 : .78; g.lineWidth = mi ? 1 : 2; g.beginPath(); g.moveTo(x + Math.cos(a) * R * .92, y + Math.sin(a) * R * .92); g.lineTo(x + Math.cos(a) * R * r, y + Math.sin(a) * R * r); g.stroke();
+    if (k % (big ? 50 : 20) === 0) text([x + Math.cos(a) * R * .62, y + Math.sin(a) * R * .62], R * (D > 120 ? .13 : .16), k, '#1b2226', 600); }
+  text([x, y + R * (D > 120 ? .36 : .42)], R * .26, Math.floor(kmh + .05), sim.over ? '#d8342a' : '#1b2226', 800); text([x, y + R * .66], R * .12, 'km/h', '#59646a', 600);
+  const a = an(Math.min(D + 2, kmh)); g.lineCap = 'round'; line([x - Math.cos(a) * R * .16, y - Math.sin(a) * R * .16], [x + Math.cos(a) * R * .8, y + Math.sin(a) * R * .8], R * .045, '#e0541a'); g.lineCap = 'butt'; dot([x, y], R * .08, '#1b2226');
 }
 function handle(sim, x, y, h) {
   const n = 15, u = h / n; V.handleRect = { x: x - 60, y, w: 130, h };
@@ -1015,8 +1044,8 @@ const sched = T.makeSchedule(), last = STATIONS.length - 1;
 const T0 = { day: 10 * 3600, dusk: 17 * 3600 + 1800, night: 20 * 3600 };
 let store = {}; try { store = JSON.parse(localStorage.getItem('train-sim') || '{}'); } catch (e) {}
 const save = () => { try { localStorage.setItem('train-sim', JSON.stringify(store)); } catch (e) {} };
-const opt = { diff: store.diff || 'easy', time: store.time || 'day', start: store.start || '0' };
-let mode = 'title', sim, demo, usedAuto = false, now = 0, acc = 0, prev = 0, oppNext = 150, msgT = 0, warned = 0, announced = -1, fast = false;
+const opt = { diff: store.diff || 'easy', time: store.time || 'day', start: store.start || '0', car: store.car || 'local' };
+let mode = 'title', sim, demo, usedAuto = false, now = 0, acc = 0, prev = 0, oppNext = 150, msgT = 0, warned = 0, announced = -1, fast = false, oppN = 0;
 const ui = { touch: matchMedia('(pointer:coarse)').matches, t0: T0.day };
 const setTouch = v => { ui.touch = v; document.body.classList.toggle('touch', v); };
 setTouch(ui.touch); addEventListener('pointerdown', e => { if (e.pointerType === 'touch' && !ui.touch) setTouch(true); });
@@ -1031,12 +1060,14 @@ function labels() { // こどもモードは、ひらがなで表示する
   const k = ui.kids = isKids(); document.body.classList.toggle('kids', k);
   $('kKeys').hidden = !k; $('nKeys').hidden = k;
   const fr = opt.diff === 'free'; document.body.classList.toggle('free', fr); $('fsStart').hidden = !fr; $('demo').hidden = k || fr;
+  $('fsCar').hidden = !k && !fr; $('lCar').textContent = k ? 'のりもの' : '車両'; // 採点のあるモードは普通電車だけ
+  (k ? [['でんしゃ', 'ゆっくり けしきを みよう'], ['しんかんせん', 'びゅーんと はやい!']] : [['普通電車', '最高 120 km/h'], ['新幹線', '最高 285 km/h']]).forEach(([a, b], i) => { const e = $('oCar').children[i]; e.children[0].textContent = a; e.children[1].textContent = b; });
   $('start').textContent = k ? 'スタート' : '運転を始める'; $('pTitle').textContent = k ? 'おやすみ ちゅう' : '一時停止中';
   $('resume').textContent = k ? 'つづける' : '運転を再開'; $('quit').textContent = $('toTitle').textContent = k ? 'さいしょに もどる' : 'タイトルへ戻る';
   $('again').textContent = k ? 'もういちど あそぶ' : 'もう一度運転する'; $('rTitle').textContent = k ? 'よく できました!' : '運転結果';
   $('kres').hidden = !k; $('rBox').hidden = $('rTable').hidden = $('note').hidden = k; $('bPause').textContent = k ? 'やすむ' : '中断'; syncTools();
 }
-bind('oDiff', 'diff'); bind('oTime', 'time'); bind('oStart', 'start'); labels();
+bind('oDiff', 'diff'); bind('oTime', 'time'); bind('oStart', 'start'); bind('oCar', 'car'); labels();
 
 function show(m) {
   mode = m;
@@ -1046,11 +1077,11 @@ function show(m) {
 }
 function begin(auto) {
   A.init(); labels(); V.theme(opt.time); ui.t0 = T0[opt.time];
-  sim = isKids() ? new Sim({ kids: true, last: 3, tol: 5 }) : opt.diff === 'free' ? new Sim({ free: true, start: +opt.start, tol: 3 }) : new Sim({ sched, auto, tol: { easy: 5, normal: 3, pro: 1.5 }[opt.diff] });
-  spot = 0; usedAuto = !!auto; V.trains = []; oppNext = sim.s + 50; rideTime = opt.time; announced = -1; acc = 0;
+  sim = isKids() ? new Sim({ kids: true, last: 3, tol: 5, shin: opt.car === 'shin' }) : opt.diff === 'free' ? new Sim({ free: true, start: +opt.start, tol: 3, shin: opt.car === 'shin' }) : new Sim({ sched, auto, tol: { easy: 5, normal: 3, pro: 1.5 }[opt.diff] });
+  spot = 0; usedAuto = !!auto; V.trains = []; oppNext = sim.s + 50; oppN = sim.shin ? 1 : 0; rideTime = opt.time; announced = -1; acc = 0;
   document.activeElement && document.activeElement.blur(); show('play'); syncTools();
-  if (sim.kids) say('ドアが しまるまで まってね', 5);
-  else if (sim.free) { say(`自由に走れます。${ui.touch ? '力行 ▲' : '↑'} で加速`, 5, 'good'); freeButtons(); }
+  if (sim.kids) say(sim.shin ? 'しんかんせんだ! ドアが しまるまで まってね' : 'ドアが しまるまで まってね', 5);
+  else if (sim.free) { say(`自由に走れます。${ui.touch ? '力行 ▲' : '↑'} で加速${sim.shin ? '。止まるときは早めにブレーキを' : ''}`, 5, 'good'); freeButtons(); }
   else say(`${STATIONS[0].name}駅 ${V.mmss(ui.t0 + sched[0].dep)} 発車。ドアが閉まるまでお待ちください`, 6);
 }
 function title() { demo = new Sim({ auto: true, sched }); demo.t = 20; V.trains = []; oppNext = 600; show('title'); }
@@ -1092,14 +1123,14 @@ function kid(cmd) {
   if (sim.phase === 'dwell') return say('ドアが しまるまで まってね', 2);
   if (sim.kidPress(cmd)) { A.notch(); if (cmd === 'go') A.release(); }
 }
-$('kGo').addEventListener('pointerdown', () => kid('go')); $('kStop').addEventListener('pointerdown', () => kid('stop')); $('kHorn').addEventListener('pointerdown', () => A.horn());
+$('kGo').addEventListener('pointerdown', () => kid('go')); $('kStop').addEventListener('pointerdown', () => kid('stop')); $('kHorn').addEventListener('pointerdown', () => A.horn(!!sim && sim.shin));
 function notch(n) {
   if (mode !== 'play' || sim.auto) { if (mode === 'play') say('自動運転中です。A で手動に戻せます', 2); return; }
   if (sim.doors && n > 0) return say('ドアを閉めてから加速してください', 3);
   const o = sim.notch; sim.setNotch(n); if (sim.notch !== o) { A.notch(); if (o < 0 && sim.notch >= 0) A.release(); }
 }
 const act = {
-  up: () => notch(sim.notch + 1), down: () => notch(Math.max(sim.notch - 1, Math.min(sim.notch, -8))), n: () => notch(0), eb: () => notch(-9), horn: () => A.horn(),
+  up: () => notch(sim.notch + 1), down: () => notch(Math.max(sim.notch - 1, Math.min(sim.notch, -8))), n: () => notch(0), eb: () => notch(-9), horn: () => A.horn(sim.shin),
   auto: () => { sim.auto = !sim.auto; if (sim.auto) usedAuto = true; say(sim.auto ? '自動運転を入れました' : '手動運転に戻りました'); syncTools(); },
   mute: () => { A.mute(!A.muted); syncTools(); },
   pause: () => { if (mode === 'play') show('pause'); else if (mode === 'pause') show('play'); },
@@ -1238,7 +1269,7 @@ function hud(dt) {
 function moveTrains(s, dt) {
   const o = V.trains.find(t => t.x > 0);
   if (o) { o.s -= o.v * dt; if (o.s + T.TRAIN_LEN < s.s - 5) { V.trains = V.trains.filter(t => t !== o); oppNext = s.s + 200 + Math.random() * 700; } }
-  else if (s.s > oppNext) V.trains.push({ x: 3.8, s: s.s + 1300, v: 19 });
+  else if (s.s > oppNext) { const shin = oppN++ % 2 === 1; V.trains.push({ x: 3.8, s: s.s + 1300, v: shin ? 42 : 19, shin }); }
   V.trains = V.trains.filter(t => !t.rear); const p = s.leadPos();
   if (p !== null) V.trains.push({ x: 0, s: p - T.TRAIN_LEN, rear: true });
 }
