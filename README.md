@@ -4,7 +4,7 @@
 
 ## 遊び方
 
-**[ここを開くとすぐに遊べます](https://aheadman-cpu.github.io/rain-simulator/)**(スマホやタブレットでも開けます)
+**[ここを開くとすぐに遊べます](https://aheadman-cpu.github.io/train-simulator/)**(スマホやタブレットでも開けます)
 
 `index.html` をダウンロードしてブラウザで開いても遊べます。その場合、インストールもネット接続も必要ありません。
 
